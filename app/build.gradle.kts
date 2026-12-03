@@ -25,12 +25,26 @@ val secretsDir = layout.buildDirectory.dir("generated/redraftSecrets")
 val secretsKotlinDir = secretsDir.map { it.dir("kotlin") }
 val secretsAssetsDir = secretsDir.map { it.dir("assets") }
 
-fun debugCertSha256(): ByteArray {
-    val storeFile = file("${System.getProperty("user.home")}/.android/debug.keystore")
-    check(storeFile.exists()) { "Missing debug.keystore at ${storeFile.path}" }
-    val keyStore = KeyStore.getInstance("JKS")
-    storeFile.inputStream().use { keyStore.load(it, "android".toCharArray()) }
-    val cert = keyStore.getCertificate("androiddebugkey")
+fun signingCertSha256(): ByteArray {
+    val playStorePath = localProperties.getProperty("REDRAFT_STORE_FILE").orEmpty()
+    val playStore = file(playStorePath)
+    val usePlay = playStore.exists()
+    val storeFile = if (usePlay) playStore else file("${System.getProperty("user.home")}/.android/debug.keystore")
+    check(storeFile.exists()) { "Missing signing keystore at ${storeFile.path}" }
+    val password = (if (usePlay) {
+        localProperties.getProperty("REDRAFT_STORE_PASSWORD")
+    } else {
+        "android"
+    }).orEmpty().toCharArray()
+    val alias = if (usePlay) {
+        localProperties.getProperty("REDRAFT_KEY_ALIAS").orEmpty()
+    } else {
+        "androiddebugkey"
+    }
+    val keyStore = KeyStore.getInstance(if (usePlay) "PKCS12" else "JKS")
+    storeFile.inputStream().use { keyStore.load(it, password) }
+    val cert = keyStore.getCertificate(alias)
+    check(cert != null) { "Missing certificate for alias $alias" }
     return MessageDigest.getInstance("SHA-256").digest(cert.encoded)
 }
 
@@ -43,6 +57,12 @@ fun xorBytes(left: ByteArray, right: ByteArray): ByteArray {
 }
 
 val generateSecrets = tasks.register("generateSecrets") {
+    val playStorePath = localProperties.getProperty("REDRAFT_STORE_FILE").orEmpty()
+    if (playStorePath.isNotBlank()) {
+        inputs.file(playStorePath)
+    }
+    inputs.property("hasEmbeddedKey", embeddedKey.isNotBlank())
+    inputs.property("secretScheme", 2)
     outputs.dir(secretsDir)
     doLast {
         val kotlinOut = secretsKotlinDir.get().asFile
@@ -63,14 +83,14 @@ val generateSecrets = tasks.register("generateSecrets") {
         }
 
         val blob = ByteArray(1 + iv.size + ciphertext.size)
-        blob[0] = 1
+        blob[0] = 2
         System.arraycopy(iv, 0, blob, 1, iv.size)
         System.arraycopy(ciphertext, 0, blob, 1 + iv.size, ciphertext.size)
         file("${assetsOut.path}/rd.bin").writeBytes(blob)
 
-        val certSha = debugCertSha256()
         val packageBytes = "app.redraft.write".toByteArray(Charsets.UTF_8)
-        val stored = xorBytes(xorBytes(aesKey, certSha), packageBytes)
+        val salt = "redraft-write-v2".toByteArray(Charsets.UTF_8)
+        val stored = xorBytes(xorBytes(aesKey, packageBytes), salt)
         val material = stored.joinToString(", ") { (it.toInt() and 0xFF).toString() }
         val target = file("${kotlinOut.path}/com/quillwrite/app/data/Km.kt")
         target.parentFile.mkdirs()
@@ -93,8 +113,8 @@ android {
         applicationId = "app.redraft.write"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.3.3"
+        versionCode = 10
+        versionName = "1.3.6"
         buildConfigField("String", "DS_MODEL", "\"deepseek-v4-flash\"")
     }
 
@@ -105,13 +125,20 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        create("play") {
+            val storePath = localProperties.getProperty("REDRAFT_STORE_FILE").orEmpty()
+            storeFile = if (storePath.isNotBlank()) file(storePath) else file("${System.getProperty("user.home")}/.android/debug.keystore")
+            storePassword = localProperties.getProperty("REDRAFT_STORE_PASSWORD") ?: "android"
+            keyAlias = localProperties.getProperty("REDRAFT_KEY_ALIAS") ?: "androiddebugkey"
+            keyPassword = localProperties.getProperty("REDRAFT_KEY_PASSWORD") ?: "android"
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("local")
+            signingConfig = signingConfigs.getByName("play")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

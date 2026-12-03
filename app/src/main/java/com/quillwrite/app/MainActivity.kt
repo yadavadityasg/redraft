@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,8 +42,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.quillwrite.app.data.HistoryType
 import com.quillwrite.app.data.UserSettings
+import com.quillwrite.app.ui.components.FeatureIntroDialog
 import com.quillwrite.app.ui.screens.GrammarScreen
 import com.quillwrite.app.ui.screens.HistoryScreen
 import com.quillwrite.app.ui.screens.ParaphraseScreen
@@ -61,7 +64,15 @@ class MainActivity : ComponentActivity() {
                 initialValue = UserSettings()
             )
             RedraftTheme(themeMode = settings.theme, fontSize = settings.fontSize) {
+                val scope = rememberCoroutineScope()
                 RedraftRoot()
+                if (!settings.seenFeatureIntro) {
+                    FeatureIntroDialog(
+                        onFinished = {
+                            scope.launch { app.settings.markFeatureIntroSeen() }
+                        }
+                    )
+                }
             }
         }
     }

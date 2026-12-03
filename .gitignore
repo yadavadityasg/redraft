@@ -13,4 +13,6 @@
 *.ap_
 *.aab
 *.keystore
+*.jks
 !debug.keystore
+/release/
